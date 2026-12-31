@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 
 #include <micro_ros_platformio.h>
+#include <ackermann_msgs/msg/ackermann_drive_stamped.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
 #include <rclc/rclc.h>
@@ -28,10 +29,14 @@ constexpr uint32_t kHeartbeatPeriodMs = 500;
 rcl_allocator_t allocator;
 rclc_support_t support;
 rcl_node_t node;
+rcl_subscription_t drive_subscription;
 rcl_publisher_t publisher;
 rcl_timer_t timer;
 rclc_executor_t executor;
+ackermann_msgs__msg__AckermannDriveStamped drive_message;
 std_msgs__msg__Int32 heartbeat_message;
+float requested_speed = 0.0F;
+float requested_steering_angle = 0.0F;
 
 void check_rcl(rcl_ret_t result)
 {
@@ -48,6 +53,14 @@ bool transport_open(uxrCustomTransport *)
 bool transport_close(uxrCustomTransport *)
 {
     return true;
+}
+
+void drive_subscription_callback(const void *message)
+{
+    const auto *drive =
+        static_cast<const ackermann_msgs__msg__AckermannDriveStamped *>(message);
+    requested_speed = drive->drive.speed;
+    requested_steering_angle = drive->drive.steering_angle;
 }
 
 size_t transport_write(uxrCustomTransport *, const uint8_t *buffer,
@@ -124,13 +137,23 @@ void configure_micro_ros()
     allocator = rcl_get_default_allocator();
     check_rcl(rclc_support_init(&support, 0, nullptr, &allocator));
     check_rcl(rclc_node_init_default(&node, "esp32s3_heartbeat", "", &support));
+    if (!ackermann_msgs__msg__AckermannDriveStamped__init(&drive_message)) {
+        abort();
+    }
+    check_rcl(rclc_subscription_init_default(
+        &drive_subscription, &node,
+        ROSIDL_GET_MSG_TYPE_SUPPORT(ackermann_msgs, msg, AckermannDriveStamped),
+        "/drive"));
     check_rcl(rclc_publisher_init_default(
         &publisher, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int32),
         "/heartbeat"));
     check_rcl(rclc_timer_init_default(
         &timer, &support, RCL_MS_TO_NS(kHeartbeatPeriodMs),
         heartbeat_timer_callback));
-    check_rcl(rclc_executor_init(&executor, &support.context, 1, &allocator));
+    check_rcl(rclc_executor_init(&executor, &support.context, 2, &allocator));
+    check_rcl(rclc_executor_add_subscription(
+        &executor, &drive_subscription, &drive_message,
+        drive_subscription_callback, ON_NEW_DATA));
     check_rcl(rclc_executor_add_timer(&executor, &timer));
 }
 

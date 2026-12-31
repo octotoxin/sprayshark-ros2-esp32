@@ -2,10 +2,14 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "actuator.h"
+#include "motors.h"
 #include "ros_interface.h"
 
 void setup()
 {
+    actuator_init();
+    motors_init();
     ros_interface_init();
 }
 
