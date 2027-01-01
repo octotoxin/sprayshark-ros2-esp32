@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "esp_log.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_err.h"
@@ -18,6 +19,8 @@
 #include <std_msgs/msg/int32.h>
 #include <uxr/client/profile/transport/custom/custom_transport.h>
 
+#include "motors.h"
+
 namespace {
 
 constexpr uart_port_t kAgentUart = UART_NUM_0;
@@ -25,6 +28,7 @@ constexpr int kAgentBaudRate = 115200;
 constexpr gpio_num_t kAgentTxPin = GPIO_NUM_43;
 constexpr gpio_num_t kAgentRxPin = GPIO_NUM_44;
 constexpr uint32_t kHeartbeatPeriodMs = 500;
+constexpr char kLogTag[] = "ros_interface";
 
 rcl_allocator_t allocator;
 rclc_support_t support;
@@ -35,8 +39,6 @@ rcl_timer_t timer;
 rclc_executor_t executor;
 ackermann_msgs__msg__AckermannDriveStamped drive_message;
 std_msgs__msg__Int32 heartbeat_message;
-float requested_speed = 0.0F;
-float requested_steering_angle = 0.0F;
 
 void check_rcl(rcl_ret_t result)
 {
@@ -59,8 +61,12 @@ void drive_subscription_callback(const void *message)
 {
     const auto *drive =
         static_cast<const ackermann_msgs__msg__AckermannDriveStamped *>(message);
-    requested_speed = drive->drive.speed;
-    requested_steering_angle = drive->drive.steering_angle;
+    if (!motors_set_drive_command(drive->drive.speed,
+                                  drive->drive.acceleration,
+                                  drive->drive.jerk)) {
+        ESP_LOGE(kLogTag, "Rejected invalid /drive speed, acceleration, or jerk");
+        motors_set_drive_command(0.0F, 0.0F, 0.0F);
+    }
 }
 
 size_t transport_write(uxrCustomTransport *, const uint8_t *buffer,
@@ -167,5 +173,5 @@ void ros_interface_init()
 
 void ros_interface_spin_some()
 {
-    check_rcl(rclc_executor_spin_some(&executor, RCL_MS_TO_NS(100)));
+    check_rcl(rclc_executor_spin_some(&executor, RCL_MS_TO_NS(5)));
 }
